@@ -43,7 +43,12 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Install app dependencies
+      - name: Install shared Aurora build dependencies
+        working-directory: aurora-source
+        shell: pwsh
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Windows app dependencies
         working-directory: aurora-source/apps/windows
         shell: pwsh
         run: npm install --no-audit --no-fund
