@@ -25,7 +25,7 @@ jobs:
   build-and-release:
     runs-on: windows-latest
     env:
-      CARGO_TARGET_DIR: D:\\t
+      CARGO_TARGET_DIR: D:/t
     steps:
       - name: Check out private Aurora source
         uses: actions/checkout@v4
