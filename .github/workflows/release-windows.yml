@@ -46,11 +46,6 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
 
-      - name: Install Windows build dependencies
-        shell: pwsh
-        run: |
-          choco install -y llvm
-
       - name: Install app dependencies
         working-directory: aurora-source/apps/windows
         shell: pwsh
@@ -64,7 +59,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
 
-      - name: Create updater manifest
+      - name: Create updater manifest and stage release assets
         id: manifest
         working-directory: aurora-source/apps/windows
         shell: pwsh
@@ -93,10 +88,13 @@ jobs:
             }
           } | ConvertTo-Json -Depth 8
           Set-Content -Path "latest.json" -Value $manifest -Encoding utf8
+          $assetDir = Join-Path $env:GITHUB_WORKSPACE "release-assets"
+          New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+          Copy-Item $archive.FullName $assetDir
+          Copy-Item $signatureFile $assetDir
+          Copy-Item "latest.json" $assetDir
           "version=$version" >> $env:GITHUB_OUTPUT
           "tag=$tag" >> $env:GITHUB_OUTPUT
-          "archive=$($archive.FullName)" >> $env:GITHUB_OUTPUT
-          "signature=$signatureFile" >> $env:GITHUB_OUTPUT
 
       - name: Create draft GitHub release
         uses: softprops/action-gh-release@v2
@@ -106,7 +104,4 @@ jobs:
           draft: true
           prerelease: false
           fail_on_unmatched_files: true
-          files: |
-            ${{ steps.manifest.outputs.archive }}
-            ${{ steps.manifest.outputs.signature }}
-            aurora-source/apps/windows/latest.json
+          files: release-assets/*
