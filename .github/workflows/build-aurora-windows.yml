@@ -24,6 +24,8 @@ concurrency:
 jobs:
   build-and-release:
     runs-on: windows-latest
+    env:
+      CARGO_TARGET_DIR: D:\\t
     steps:
       - name: Check out private Aurora source
         uses: actions/checkout@v4
@@ -77,7 +79,7 @@ jobs:
           $version = [string]$config.version
           if (-not $version) { throw "Could not read app version from tauri.conf.json." }
           $tag = "v$version"
-          $bundleDir = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          $bundleDir = "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/bundle/nsis"
           $archive = Get-ChildItem $bundleDir -Filter "*.nsis.zip" | Select-Object -First 1
           if (-not $archive) { throw "Tauri updater archive (*.nsis.zip) was not produced in $bundleDir." }
           $signatureFile = "$($archive.FullName).sig"
