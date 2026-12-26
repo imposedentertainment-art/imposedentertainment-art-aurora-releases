@@ -53,6 +53,11 @@ jobs:
         shell: pwsh
         run: npm install --no-audit --no-fund
 
+      - name: Generate native application icons
+        working-directory: aurora-source/apps/windows
+        shell: pwsh
+        run: npx tauri icon src-tauri/icons/aurora.svg --output src-tauri/icons
+
       - name: Build and sign Windows updater bundle
         working-directory: aurora-source/apps/windows
         shell: pwsh
