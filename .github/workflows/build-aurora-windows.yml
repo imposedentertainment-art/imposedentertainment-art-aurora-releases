@@ -1,0 +1,134 @@
+name: Build and publish Aurora for Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Private Aurora source branch, tag, or commit
+        required: true
+        default: feat/aurora-windows-native-app
+        type: string
+      release_notes:
+        description: Release notes shown in the updater
+        required: true
+        default: Initial Aurora Windows release
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aurora-windows-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Check out private Aurora source
+        uses: actions/checkout@v4
+        with:
+          repository: imposedentertainment-art/aurora
+          ref: ${{ inputs.source_ref }}
+          token: ${{ secrets.AURORARELEASES }}
+          path: aurora-source
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install app dependencies
+        working-directory: aurora-source/apps/windows
+        shell: pwsh
+        run: npm install --no-audit --no-fund
+
+      - name: Build and sign Windows updater bundle
+        working-directory: aurora-source/apps/windows
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npx tauri build --target x86_64-pc-windows-msvc --bundles nsis
+
+      - name: Create updater manifest and stage release assets
+        id: manifest
+        working-directory: aurora-source/apps/windows
+        shell: pwsh
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          $config = Get-Content "src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json
+          $version = [string]$config.version
+          if (-not $version) { throw "Could not read app version from tauri.conf.json." }
+          $tag = "v$version"
+          $bundleDir = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          $archive = Get-ChildItem $bundleDir -Filter "*.nsis.zip" | Select-Object -First 1
+          if (-not $archive) { throw "Tauri updater archive (*.nsis.zip) was not produced in $bundleDir." }
+          $signatureFile = "$($archive.FullName).sig"
+          if (-not (Test-Path $signatureFile)) { throw "Updater signature not found: $signatureFile" }
+          $signature = (Get-Content $signatureFile -Raw).Trim()
+          if (-not $signature) { throw "Updater signature file is empty." }
+          $downloadUrl = "https://github.com/imposedentertainment-art/imposedentertainment-art-aurora-releases/releases/download/$tag/$($archive.Name)"
+          $manifest = @{
+            version = $version
+            notes = $env:RELEASE_NOTES
+            pub_date = (Get-Date).ToUniversalTime().ToString("o")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $signature
+                url = $downloadUrl
+              }
+            }
+          } | ConvertTo-Json -Depth 8
+          [System.IO.File]::WriteAllText("latest.json", $manifest, [System.Text.UTF8Encoding]::new($false))
+          $assetDir = Join-Path $env:GITHUB_WORKSPACE "release-assets"
+          New-Item -ItemType Directory -Force -Path $assetDir | Out-Null
+          Copy-Item $archive.FullName $assetDir
+          Copy-Item $signatureFile $assetDir
+          Copy-Item "latest.json" $assetDir
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+
+      - name: Publish signed installer and updater manifest
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.AURORARELEASES }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          $releaseRepo = "imposedentertainment-art/imposedentertainment-art-aurora-releases"
+          $tag = "${{ steps.manifest.outputs.tag }}"
+          $version = "${{ steps.manifest.outputs.version }}"
+          $resolvedAssets = @(
+            Get-ChildItem "release-assets/*.nsis.zip" | Select-Object -ExpandProperty FullName
+            Get-ChildItem "release-assets/*.nsis.zip.sig" | Select-Object -ExpandProperty FullName
+            (Get-Item "release-assets/latest.json").FullName
+          )
+          if ($resolvedAssets.Count -ne 3) { throw "Expected exactly three release assets; found $($resolvedAssets.Count)." }
+
+          gh release view $tag --repo $releaseRepo *> $null
+          $releaseExists = ($LASTEXITCODE -eq 0)
+
+          if ($releaseExists) {
+            gh release upload $tag @resolvedAssets --repo $releaseRepo --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed to upload assets to existing release $tag." }
+            gh release edit $tag --repo $releaseRepo --title "Aurora $version" --notes $env:RELEASE_NOTES
+            if ($LASTEXITCODE -ne 0) { throw "Failed to update release metadata for $tag." }
+          }
+          else {
+            gh release create $tag @resolvedAssets --repo $releaseRepo --title "Aurora $version" --notes $env:RELEASE_NOTES
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create published release $tag." }
+          }
+
+          $releaseId = gh release view $tag --repo $releaseRepo --json databaseId --jq .databaseId
+          if ($LASTEXITCODE -ne 0 -or -not $releaseId) { throw "Could not retrieve release ID for $tag." }
+          gh api --method PATCH "repos/$releaseRepo/releases/$releaseId" -f draft=false
+          if ($LASTEXITCODE -ne 0) { throw "Could not ensure release $tag is published." }
+          $isDraft = gh release view $tag --repo $releaseRepo --json isDraft --jq .isDraft
+          if ($LASTEXITCODE -ne 0 -or $isDraft -ne "false") { throw "Release $tag is not published." }
+          Write-Host "Published and verified Aurora $version ($tag)."
