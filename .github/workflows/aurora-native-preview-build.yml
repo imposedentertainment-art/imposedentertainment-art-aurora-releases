@@ -11,7 +11,7 @@ on:
 
 permissions:
   # Rebuild after the native login and installer fixes, including Turnstile on both platforms and aligned WebView2 dependencies.
-  contents: read
+  contents: write
 
 concurrency:
   group: aurora-native-preview-build
@@ -132,21 +132,20 @@ jobs:
           $output = Join-Path $PWD "source\apps\windows-native\Aurora.Windows\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
           $exe = Get-ChildItem $output -Filter "Aurora.Windows.exe" -File | Select-Object -First 1
           if (-not $exe) { throw "Published Windows executable missing." }
-          if ($env:WINDOWS_SIGNING_CERTIFICATE_BASE64 -and $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD) {
-            $pfx = Join-Path $env:RUNNER_TEMP "aurora-codesign.pfx"
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
-            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force)
-            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
-            if (-not $signtool) { throw "SignTool not found." }
-            & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 $cert.Thumbprint $exe.FullName
-            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
-            & $signtool.FullName verify /pa /v $exe.FullName
-            if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed." }
-            "Windows executable signed with configured certificate."
-            Remove-Item $pfx -Force
-          } else {
-            Write-Warning "No Authenticode certificate configured. Windows will show an unknown publisher / SmartScreen warning."
+          if (-not $env:WINDOWS_SIGNING_CERTIFICATE_BASE64 -or -not $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD) {
+            throw "Windows release signing secrets are required. Refusing to produce an unsigned release build."
           }
+          $pfx = Join-Path $env:RUNNER_TEMP "aurora-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force)
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "SignTool not found." }
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 $cert.Thumbprint $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
+          & $signtool.FullName verify /pa /v $exe.FullName
+          if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed." }
+          "Windows executable signed with configured certificate."
+          Remove-Item $pfx -Force
 
       - name: Install Inno Setup
         shell: pwsh
@@ -173,3 +172,55 @@ jobs:
           path: native-preview/windows/*
           if-no-files-found: error
           retention-days: 30
+
+
+  publish:
+    name: Publish verified signed builds to GitHub Releases
+    needs: [android, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Android and Windows build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+
+      - name: Verify release payloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="release-assets/Aurora-0.2.5-Android-arm64/Aurora-0.2.5-android-arm64.apk"
+          WIN="release-assets/Aurora-0.2.5-Windows-x64"
+          ZIP="$WIN/Aurora-0.2.5-windows-x64.zip"
+          INSTALLER="$WIN/Aurora-0.2.5-windows-x64-setup.exe"
+          test -s "$APK"
+          test -s "$ZIP"
+          test -s "$INSTALLER"
+          unzip -t "$APK" >/dev/null
+          unzip -t "$ZIP" >/dev/null
+          python3 - "$INSTALLER" <<'PY'
+          import pathlib, sys
+          if pathlib.Path(sys.argv[1]).read_bytes()[:2] != b"MZ":
+              raise SystemExit("Windows installer is not a valid PE executable.")
+          PY
+          sha256sum "$APK" "$ZIP" "$INSTALLER" | tee release-assets/SHA256SUMS.txt
+
+      - name: Create Aurora 0.2.5 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view v0.2.5 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release v0.2.5 already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create v0.2.5 \
+            "release-assets/Aurora-0.2.5-Android-arm64/Aurora-0.2.5-android-arm64.apk#Aurora 0.2.5 Android ARM64 APK (signed)" \
+            "release-assets/Aurora-0.2.5-Windows-x64/Aurora-0.2.5-windows-x64-setup.exe#Aurora 0.2.5 Windows setup wizard (signed)" \
+            "release-assets/Aurora-0.2.5-Windows-x64/Aurora-0.2.5-windows-x64.zip#Aurora 0.2.5 Windows portable ZIP (signed)" \
+            "release-assets/SHA256SUMS.txt#SHA-256 checksums" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Aurora 0.2.5" \
+            --target main \
+            --latest \
+            --notes "Aurora 0.2.5 native Android and Windows builds. Assets are published only after both platform builds succeed and signing verification passes."
