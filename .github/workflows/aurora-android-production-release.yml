@@ -83,7 +83,6 @@ jobs:
           if (-not $config.version -or $config.version -ne $package.version -or $config.version -ne $cargoVersion) { throw "Windows versions do not match." }
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw "Missing TAURI_SIGNING_PRIVATE_KEY secret in public releases repository." }
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) { throw "Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret in public releases repository." }
-          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) { throw "Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret in public releases repository." }
           if ($config.bundle.createUpdaterArtifacts -ne $true) { throw "Windows updater artifacts are not enabled." }
           if (@($config.bundle.targets) -notcontains "nsis") { throw "NSIS production installer target is not enabled." }
           if ($config.plugins.updater.requireSignedVersion -ne $true) { throw "Windows updater signed-version requirement is not enabled." }
@@ -102,13 +101,11 @@ jobs:
           $bundleDir = Join-Path $env:CARGO_TARGET_DIR "x86_64-pc-windows-msvc/release/bundle/nsis"
           if (-not (Test-Path $bundleDir)) { throw "Windows NSIS bundle directory missing." }
           $installer = Get-ChildItem $bundleDir -Filter "*.exe" -File | Select-Object -First 1
-          $archive = Get-ChildItem $bundleDir -Filter "*.nsis.zip" -File | Select-Object -First 1
-          if (-not $installer -or -not $archive) { throw "Production installer or updater archive missing." }
-          if (-not (Test-Path "$($archive.FullName).sig")) { throw "Windows updater signature missing." }
+          if (-not $installer) { throw "Production NSIS installer missing." }
+          if (-not (Test-Path "$($installer.FullName).sig")) { throw "Windows installer signature missing." }
           New-Item -ItemType Directory -Force release-windows | Out-Null
           Copy-Item $installer.FullName release-windows/
-          Copy-Item $archive.FullName release-windows/
-          Copy-Item "$($archive.FullName).sig" release-windows/
+          Copy-Item "$($installer.FullName).sig" release-windows/
           Set-Content -Path release-windows/version.txt -Value $env:AURORA_VERSION -NoNewline
           "version=$env:AURORA_VERSION" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
@@ -303,12 +300,10 @@ jobs:
         run: |
           set -euo pipefail
           REPO="$GITHUB_REPOSITORY"
-          WINDOWS_ARCHIVE="$(find release-assets -maxdepth 1 -type f -name '*.nsis.zip' | head -n1)"
           WINDOWS_INSTALLER="$(find release-assets -maxdepth 1 -type f -name '*.exe' | head -n1)"
-          WINDOWS_SIG="$WINDOWS_ARCHIVE.sig"
+          WINDOWS_SIG="$WINDOWS_INSTALLER.sig"
           APK="$(find release-assets -maxdepth 1 -type f -name '*.apk' | head -n1)"
-          test -s "$WINDOWS_ARCHIVE" && test -s "$WINDOWS_INSTALLER" && test -s "$WINDOWS_SIG" && test -s "$APK"
-          WINDOWS_VERSION="$(cat release-assets/version.txt)"
+          test -s "$WINDOWS_INSTALLER" && test -s "$WINDOWS_SIG" && test -s "$APK"
           WINDOWS_VERSION="$(cat release-assets/version.txt)"
           VERSION="$(basename "$APK" | sed -E 's/^Aurora-([0-9]+\.[0-9]+\.[0-9]+)-android-arm64\.apk$/\1/')"
           test -n "$VERSION"
@@ -317,7 +312,7 @@ jobs:
             exit 1
           fi
           TAG="v$VERSION"
-          WINDOWS_URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$WINDOWS_ARCHIVE")"
+          WINDOWS_URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$WINDOWS_INSTALLER")"
           ANDROID_URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$APK")"
           SIGNATURE="$(cat "$WINDOWS_SIG" | tr -d '\r\n')"
           jq -n --arg v "$VERSION" --arg notes "$RELEASE_NOTES" --arg sig "$SIGNATURE" --arg url "$WINDOWS_URL" '{version:$v,notes:$notes,pub_date:(now|todate),platforms:{"windows-x86_64":{signature:$sig,url:$url}}}' > release-assets/windows-latest.json
