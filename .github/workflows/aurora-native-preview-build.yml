@@ -85,9 +85,9 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")"
           echo "$BADGING" | grep -F "package: name='aurora.imposedentertainment'"
-          echo "$BADGING" | grep -F "versionName='0.2.1'"
+          echo "$BADGING" | grep -F "versionName='0.2.2'"
           mkdir -p native-preview/android
-          cp "$APK" native-preview/android/Aurora-0.2.1-android-arm64.apk
+          cp "$APK" native-preview/android/Aurora-0.2.2-android-arm64.apk
 
       - name: Remove Android signing material
         if: always()
@@ -95,8 +95,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-0.2.1-Android-arm64
-          path: native-preview/android/Aurora-0.2.1-android-arm64.apk
+          name: Aurora-0.2.2-Android-arm64
+          path: native-preview/android/Aurora-0.2.2-android-arm64.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -152,12 +152,12 @@ jobs:
           $output = "source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64/publish"
           if (-not (Test-Path "$output/Aurora.Windows.exe")) { throw "Windows executable not found." }
           New-Item -ItemType Directory -Force native-preview/windows | Out-Null
-          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.1-windows-x64.zip" -Force
-          if (-not (Test-Path "native-preview/windows/Aurora-0.2.1-windows-x64.zip")) { throw "Windows artifact staging failed." }
+          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.2-windows-x64.zip" -Force
+          if (-not (Test-Path "native-preview/windows/Aurora-0.2.2-windows-x64.zip")) { throw "Windows artifact staging failed." }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-0.2.1-Windows-x64
-          path: native-preview/windows/Aurora-0.2.1-windows-x64.zip
+          name: Aurora-0.2.2-Windows-x64
+          path: native-preview/windows/Aurora-0.2.2-windows-x64.zip
           if-no-files-found: error
           retention-days: 30
