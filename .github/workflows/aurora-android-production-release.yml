@@ -83,7 +83,9 @@ jobs:
           if (-not $config.version -or $config.version -ne $package.version -or $config.version -ne $cargoVersion) { throw "Windows versions do not match." }
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) { throw "Missing TAURI_SIGNING_PRIVATE_KEY secret in public releases repository." }
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) { throw "Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret in public releases repository." }
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)) { throw "Missing TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret in public releases repository." }
           if ($config.bundle.createUpdaterArtifacts -ne $true) { throw "Windows updater artifacts are not enabled." }
+          if (@($config.bundle.targets) -notcontains "nsis") { throw "NSIS production installer target is not enabled." }
           if ($config.plugins.updater.requireSignedVersion -ne $true) { throw "Windows updater signed-version requirement is not enabled." }
           if (-not (Test-Path "src-tauri/icons/icon.ico")) { throw "Windows icon generation failed." }
           "AURORA_VERSION=$($config.version)" >> $env:GITHUB_ENV
@@ -107,6 +109,7 @@ jobs:
           Copy-Item $installer.FullName release-windows/
           Copy-Item $archive.FullName release-windows/
           Copy-Item "$($archive.FullName).sig" release-windows/
+          Set-Content -Path release-windows/version.txt -Value $env:AURORA_VERSION -NoNewline
           "version=$env:AURORA_VERSION" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
@@ -149,12 +152,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
       - name: Install Android SDK and NDK
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          sdkmanager "platform-tools" "platforms;android-35" "platforms;android-36" "platforms;android-37" "build-tools;35.0.0" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Install Android app dependencies
         working-directory: source/apps/android
         run: npm install --no-audit --no-fund
@@ -169,6 +174,14 @@ jobs:
       - name: Initialise Android native project
         working-directory: source/apps/android
         run: npx tauri android init --ci
+      - name: Enable compatibility for legacy Android plugins
+        run: |
+          set -euo pipefail
+          GRADLE_PROPERTIES="source/apps/android/src-tauri/gen/android/gradle.properties"
+          test -f "$GRADLE_PROPERTIES"
+          for setting in "android.builtInKotlin=false" "android.newDsl=false" "android.proguard.failOnMissingFiles=false"; do
+            grep -qxF "$setting" "$GRADLE_PROPERTIES" || echo "$setting" >> "$GRADLE_PROPERTIES"
+          done
       - name: Configure Android release signing
         working-directory: source/apps/android
         env:
@@ -184,6 +197,7 @@ jobs:
           printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$KEY"
           test -s "$KEY"
           chmod 600 "$KEY"
+          keytool -list -keystore "$KEY" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEY_PASSWORD" >/dev/null
           printf 'keyAlias=%s\npassword=%s\nstoreFile=%s\n' "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" "$KEY" > "$GEN/keystore.properties"
           chmod 600 "$GEN/keystore.properties"
           python3 - "$APP/build.gradle.kts" <<'PY'
@@ -226,18 +240,42 @@ jobs:
       - name: Build signed production APK only
         working-directory: source/apps/android
         run: npx tauri android build --apk --target aarch64
-      - name: Verify APK signature and stage release asset
+      - name: Verify APK signature, package, architecture and stage release asset
         working-directory: source/apps/android
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           OUT="src-tauri/gen/android/app/build/outputs/apk"
-          APK="$(find "$OUT" -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n1)"
-          test -n "$APK" && test -s "$APK"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
-          test -x "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          mapfile -t APK_CANDIDATES < <(find "$OUT" -type f -name '*.apk' ! -name '*-unsigned.apk' -path '*/release/*' | sort)
+          if [[ ${#APK_CANDIDATES[@]} -ne 1 ]]; then
+            echo "Expected exactly one release APK, found ${#APK_CANDIDATES[@]}."
+            exit 1
+          fi
+          APK="${APK_CANDIDATES[0]}"
+          test -s "$APK"
+          APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" > "$RUNNER_TEMP/apk-signature.txt"
+          ACTUAL_CERT="$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' "$RUNNER_TEMP/apk-signature.txt" | tr -d ':')"
+          KEY="$RUNNER_TEMP/aurora-release.jks"
+          EXPECTED_CERT="$(keytool -list -v -keystore "$KEY" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEY_PASSWORD" 2>/dev/null | awk -F': ' '/SHA256:/ {print tolower($2); exit}' | tr -d ':')"
+          if [[ -z "$ACTUAL_CERT" || -z "$EXPECTED_CERT" || "$ACTUAL_CERT" != "$EXPECTED_CERT" ]]; then
+            echo "APK signing certificate does not match the configured release keystore."
+            exit 1
+          fi
+          BADGING="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")"
+          echo "$BADGING" | grep -F "package: name='aurora.imposedentertainment'"
+          echo "$BADGING" | grep -F "versionName='${{ steps.meta.outputs.version }}'"
+          unzip -l "$APK" > "$RUNNER_TEMP/aurora-apk-contents.txt"
+          grep -Fq 'lib/arm64-v8a/' "$RUNNER_TEMP/aurora-apk-contents.txt"
           mkdir -p "$GITHUB_WORKSPACE/release-android"
-          cp "$APK" "$GITHUB_WORKSPACE/release-android/Aurora-Android-v${{ steps.meta.outputs.version }}-arm64.apk"
+          cp "$APK" "$GITHUB_WORKSPACE/release-android/Aurora-${{ steps.meta.outputs.version }}-android-arm64.apk"
+      - name: Remove temporary Android signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/aurora-release.jks"
+          rm -f "source/apps/android/src-tauri/gen/android/keystore.properties"
       - uses: actions/upload-artifact@v4
         with:
           name: aurora-android-production
@@ -270,15 +308,20 @@ jobs:
           WINDOWS_SIG="$WINDOWS_ARCHIVE.sig"
           APK="$(find release-assets -maxdepth 1 -type f -name '*.apk' | head -n1)"
           test -s "$WINDOWS_ARCHIVE" && test -s "$WINDOWS_INSTALLER" && test -s "$WINDOWS_SIG" && test -s "$APK"
-          VERSION="$(echo "$APK" | sed -E 's/.*v([0-9]+\.[0-9]+\.[0-9]+).*/\1/')"
+          WINDOWS_VERSION="$(cat release-assets/version.txt)"
+          VERSION="$(basename "$APK" | sed -E 's/^Aurora-([0-9]+\.[0-9]+\.[0-9]+)-android-arm64\.apk$/\1/')"
           test -n "$VERSION"
+          if [[ "$WINDOWS_VERSION" != "$VERSION" ]]; then
+            echo "Windows version $WINDOWS_VERSION does not match Android version $VERSION."
+            exit 1
+          fi
           TAG="v$VERSION"
           WINDOWS_URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$WINDOWS_ARCHIVE")"
           ANDROID_URL="https://github.com/$REPO/releases/download/$TAG/$(basename "$APK")"
           SIGNATURE="$(cat "$WINDOWS_SIG" | tr -d '\r\n')"
           jq -n --arg v "$VERSION" --arg notes "$RELEASE_NOTES" --arg sig "$SIGNATURE" --arg url "$WINDOWS_URL" '{version:$v,notes:$notes,pub_date:(now|todate),platforms:{"windows-x86_64":{signature:$sig,url:$url}}}' > release-assets/windows-latest.json
           APK_SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
-          jq -n --arg v "$VERSION" --arg url "$ANDROID_URL" --arg sha "$APK_SHA" '{version:$v,platform:"android",architecture:"arm64",package_type:"apk",url:$url,sha256:$sha}' > release-assets/android-latest.json
+          jq -n --arg v "$VERSION" --arg notes "$RELEASE_NOTES" --arg url "$ANDROID_URL" --arg sha "$APK_SHA" '{version:$v,notes:$notes,packageName:"aurora.imposedentertainment",architecture:"arm64-v8a",url:$url,sha256:$sha}' > release-assets/android-latest.json
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --repo "$REPO" --clobber
