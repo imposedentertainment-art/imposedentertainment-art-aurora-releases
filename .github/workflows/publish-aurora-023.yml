@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '58d2e5bcf3bc4f156cb10c1d24548396353b4b2e281a0020a62106267139be03' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Download artifacts from the successful native build
