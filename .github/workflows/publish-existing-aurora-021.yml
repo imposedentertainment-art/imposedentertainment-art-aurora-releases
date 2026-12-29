@@ -1,0 +1,56 @@
+name: Publish existing Aurora 0.2.1 artifacts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-existing-aurora-021.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: aurora-0.2.1-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish already-built native artifacts
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Android and Windows artifacts from successful build
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 52565059891
+          path: release-assets
+
+      - name: Verify downloaded assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release-assets/Aurora-0.2.1-Android-arm64/Aurora-0.2.1-android-arm64.apk
+          test -s release-assets/Aurora-0.2.1-Windows-x64/Aurora-0.2.1-windows-x64.zip
+          find release-assets -type f -maxdepth 3 -print
+
+      - name: Create GitHub release and upload existing artifacts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="v0.2.1"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "release-assets/Aurora-0.2.1-Android-arm64/Aurora-0.2.1-android-arm64.apk#Aurora 0.2.1 Android ARM64 APK" \
+            "release-assets/Aurora-0.2.1-Windows-x64/Aurora-0.2.1-windows-x64.zip#Aurora 0.2.1 Windows x64 ZIP" \
+            --title "Aurora 0.2.1" \
+            --target main \
+            --latest \
+            --notes "Aurora native application update. This release republishes the already-built and verified Android and Windows artifacts from successful Actions run 52565059891. No application rebuild was performed."
