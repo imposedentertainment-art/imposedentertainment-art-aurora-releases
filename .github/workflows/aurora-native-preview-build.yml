@@ -1,5 +1,5 @@
 name: Aurora native preview build
-# Rebuild the native Android and Windows clients from their dedicated source branches.
+# Builds the native clients from the dedicated source branches.
 
 on:
   push:
@@ -17,11 +17,11 @@ concurrency:
 
 jobs:
   android:
-    name: Build native Android Compose app
+    name: Build signed native Android update
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - name: Check out private Aurora native source
+      - name: Check out private Aurora Android source
         uses: actions/checkout@v4
         with:
           repository: imposedentertainment-art/aurora
@@ -36,38 +36,76 @@ jobs:
 
       - uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK platform
-        run: sdkmanager "platforms;android-36"
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "9.3.1"
 
-      - name: Compile native Android app
-        working-directory: source/apps/android-native
-        run: gradle --no-daemon :app:assembleDebug
-
-      - name: Stage APK
+      - name: Validate Android signing secrets
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          APK="source/apps/android-native/app/build/outputs/apk/debug/app-debug.apk"
+          for n in ANDROID_KEY_BASE64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "$(printenv "$n" || true)" ]; then
+              echo "::error::Missing required signing secret: $n"
+              exit 1
+            fi
+          done
+
+      - name: Configure Android release signing
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEY="$RUNNER_TEMP/aurora-release.jks"
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$KEY"
+          test -s "$KEY"
+          chmod 600 "$KEY"
+          keytool -list -keystore "$KEY" -alias "$ANDROID_KEY_ALIAS" -storepass "$ANDROID_KEY_PASSWORD" >/dev/null
+          echo "ANDROID_KEYSTORE_PATH=$KEY" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Compile signed native Android app
+        working-directory: source/apps/android-native
+        run: gradle --no-daemon :app:assembleRelease
+
+      - name: Verify package and signature, then stage APK
+        run: |
+          set -euo pipefail
+          APK="source/apps/android-native/app/build/outputs/apk/release/app-release.apk"
           test -s "$APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
+          BADGING="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")"
+          echo "$BADGING" | grep -F "package: name='aurora.imposedentertainment'"
+          echo "$BADGING" | grep -F "versionName='0.2.1'"
           mkdir -p native-preview/android
-          cp "$APK" native-preview/android/Aurora-0.2.1-android-preview.apk
+          cp "$APK" native-preview/android/Aurora-0.2.1-android-arm64.apk
+
+      - name: Remove Android signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/aurora-release.jks"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-native-Android-release
-          path: native-preview/android/Aurora-native-preview-debug.apk
+          name: Aurora-0.2.1-Android-arm64
+          path: native-preview/android/Aurora-0.2.1-android-arm64.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
 
   windows:
     name: Build native Windows WinUI 3 app
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - name: Check out private Aurora native source
+      - name: Check out private Aurora Windows source
         uses: actions/checkout@v4
         with:
           repository: imposedentertainment-art/aurora
@@ -81,20 +119,45 @@ jobs:
 
       - name: Compile native Windows app
         shell: pwsh
-        run: dotnet build source/apps/windows-native/Aurora.Windows/Aurora.Windows.csproj --configuration Release -p:Platform=x64
+        run: dotnet publish source/apps/windows-native/Aurora.Windows/Aurora.Windows.csproj --configuration Release -p:Platform=x64 --self-contained true -r win-x64
+
+      - name: Sign Windows executable when a trusted certificate is configured
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          $output = "source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          $exe = Get-ChildItem $output -Filter "Aurora.Windows.exe" -File | Select-Object -First 1
+          if (-not $exe) { throw "Published Windows executable missing." }
+          if ($env:WINDOWS_SIGNING_CERTIFICATE_BASE64 -and $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD) {
+            $pfx = Join-Path $env:RUNNER_TEMP "aurora-codesign.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
+            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force)
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { throw "SignTool not found." }
+            & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 $cert.Thumbprint $exe.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
+            & $signtool.FullName verify /pa /v $exe.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed." }
+            "Windows executable signed with configured certificate."
+            Remove-Item $pfx -Force
+          } else {
+            Write-Warning "No Authenticode certificate configured. Windows will show an unknown publisher / SmartScreen warning."
+          }
 
       - name: Stage Windows build
         shell: pwsh
         run: |
-          $output = "source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0"
-          if (-not (Test-Path $output)) { throw "WinUI build output not found." }
+          $output = "source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          if (-not (Test-Path "$output/Aurora.Windows.exe")) { throw "Windows executable not found." }
           New-Item -ItemType Directory -Force native-preview/windows | Out-Null
-          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.1-windows-preview.zip" -Force
-          if (-not (Test-Path "native-preview/windows/Aurora-native-preview-win-x64.zip")) { throw "Windows artifact staging failed." }
+          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.1-windows-x64.zip" -Force
+          if (-not (Test-Path "native-preview/windows/Aurora-0.2.1-windows-x64.zip")) { throw "Windows artifact staging failed." }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-native-Windows-preview
-          path: native-preview/windows/Aurora-native-preview-win-x64.zip
+          name: Aurora-0.2.1-Windows-x64
+          path: native-preview/windows/Aurora-0.2.1-windows-x64.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
