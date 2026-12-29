@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  # Rebuild after the native login and installer fixes, including Turnstile on both platforms.
+  # Rebuild after the native login and installer fixes, including Turnstile on both platforms and aligned WebView2 dependencies.
   contents: read
 
 concurrency:
