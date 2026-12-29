@@ -1,0 +1,71 @@
+name: Publish Aurora 0.2.4 native release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/publish-aurora-024.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: aurora-0.2.4-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download verified artifacts from successful build 52582352754
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 52582352754
+          path: release-assets
+
+      - name: Verify Android APK and Windows packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="release-assets/Aurora-0.2.4-Android-arm64/Aurora-0.2.4-android-arm64.apk"
+          WIN_DIR="release-assets/Aurora-0.2.4-Windows-x64"
+          ZIP="$WIN_DIR/Aurora-0.2.4-windows-x64.zip"
+          INSTALLER="$WIN_DIR/Aurora-0.2.4-windows-x64-setup.exe"
+          test -s "$APK"
+          test -s "$ZIP"
+          test -s "$INSTALLER"
+          unzip -t "$APK" >/dev/null
+          unzip -t "$ZIP" >/dev/null
+          python3 - "$INSTALLER" <<'PY'
+          import pathlib, sys
+          p = pathlib.Path(sys.argv[1])
+          if p.read_bytes()[:2] != b"MZ":
+              raise SystemExit("Windows setup wizard is not a valid PE executable.")
+          PY
+          sha256sum "$APK" "$ZIP" "$INSTALLER"
+
+      - name: Publish official GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPO="$GITHUB_REPOSITORY"
+          TAG="v0.2.4"
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "::error::Release $TAG already exists. Refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$TAG" \
+            "release-assets/Aurora-0.2.4-Android-arm64/Aurora-0.2.4-android-arm64.apk#Aurora 0.2.4 Android ARM64 APK" \
+            "release-assets/Aurora-0.2.4-Windows-x64/Aurora-0.2.4-windows-x64-setup.exe#Aurora 0.2.4 Windows setup wizard" \
+            "release-assets/Aurora-0.2.4-Windows-x64/Aurora-0.2.4-windows-x64.zip#Aurora 0.2.4 Windows portable ZIP" \
+            --repo "$REPO" \
+            --title "Aurora 0.2.4" \
+            --target main \
+            --latest \
+            --notes "Aurora 0.2.4 fixes native sign-in and Windows distribution. Both native clients now include Cloudflare Turnstile verification and a password visibility control. Windows now ships with a guided setup wizard (.exe) as well as a portable ZIP, and its in-app updater downloads and verifies the setup installer before launching it. Android includes the signed ARM64 APK.\n\nNote: The Windows setup executable is not Authenticode-signed because no trusted signing certificate is configured, so Windows may show an unknown-publisher or SmartScreen warning."
