@@ -166,6 +166,24 @@ jobs:
           if (-not (Test-Path "native-preview/windows/Aurora-0.2.5-windows-x64.zip")) { throw "Windows ZIP staging failed." }
           if (-not (Test-Path "native-preview/windows/Aurora-0.2.5-windows-x64-setup.exe")) { throw "Windows setup wizard staging failed." }
 
+      - name: Sign and verify Windows setup installer
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
+          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP "aurora-codesign.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force)
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "SignTool not found." }
+          $installer = Join-Path $PWD "native-preview\windows\Aurora-0.2.5-windows-x64-setup.exe"
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 $cert.Thumbprint $installer
+          if ($LASTEXITCODE -ne 0) { throw "Windows installer signing failed." }
+          & $signtool.FullName verify /pa /v $installer
+          if ($LASTEXITCODE -ne 0) { throw "Windows installer signature verification failed." }
+          Remove-Item $pfx -Force
+
       - uses: actions/upload-artifact@v4
         with:
           name: Aurora-0.2.5-Windows-x64
