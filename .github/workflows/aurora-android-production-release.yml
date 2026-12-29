@@ -1,4 +1,5 @@
 name: Aurora public production release
+# Coordinated Windows and Android production build for Aurora 0.1.2.
 
 on:
   push:
