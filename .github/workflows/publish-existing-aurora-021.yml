@@ -1,3 +1,4 @@
+# Republishes existing build artifacts only; this workflow does not compile either app.
 name: Publish existing Aurora 0.2.1 artifacts
 
 on:
