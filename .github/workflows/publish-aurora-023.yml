@@ -1,9 +1,10 @@
 name: Publish Aurora 0.2.3 native release
 on:
-  workflow_run:
-    workflows: ["Aurora native preview build"]
-    types: [completed]
+  push:
     branches: [main]
+    paths:
+      - ".github/workflows/publish-aurora-023.yml"
+  workflow_dispatch:
 permissions:
   actions: read
   contents: write
@@ -12,15 +13,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
-    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_sha == '19ffeb6b9828dd93e8836e5232305c9c734c90759f4dfec5cff4cebe25c7a727' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Download artifacts from the successful native build
+      - name: Download verified artifacts from successful build 52568858164
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: 52568858164
           path: release-assets
       - name: Verify both platform packages
         shell: bash
@@ -53,4 +53,4 @@ jobs:
             --title "Aurora 0.2.3" \
             --target main \
             --latest \
-            --notes "Aurora 0.2.3 improves native updater feedback and cancellation on Android and Windows. Downloads are SHA-256 verified before installation."
+            --notes "Aurora 0.2.3 adds native update checking, SHA-256 verification, download progress, and cancellation for Android and Windows. Android hands verified APK installation to the system package installer. Windows stages the verified ZIP after the running app exits."
