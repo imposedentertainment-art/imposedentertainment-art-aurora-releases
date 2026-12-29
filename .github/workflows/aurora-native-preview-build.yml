@@ -1,0 +1,99 @@
+name: Aurora native preview build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aurora-native-preview-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurora-native-preview-build
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Build native Android Compose app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out private Aurora native source
+        uses: actions/checkout@v4
+        with:
+          repository: imposedentertainment-art/aurora
+          ref: native/android-compose
+          token: ${{ secrets.AURORARELEASES }}
+          path: source
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK platform
+        run: sdkmanager "platforms;android-37"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Compile native Android app
+        working-directory: source/apps/android-native
+        run: gradle --no-daemon :app:assembleDebug
+
+      - name: Stage APK
+        run: |
+          set -euo pipefail
+          APK="source/apps/android-native/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          mkdir -p native-preview/android
+          cp "$APK" native-preview/android/Aurora-native-preview-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-native-Android-debug
+          path: native-preview/android/Aurora-native-preview-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Build native Windows WinUI 3 app
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out private Aurora native source
+        uses: actions/checkout@v4
+        with:
+          repository: imposedentertainment-art/aurora
+          ref: native/windows-winui3
+          token: ${{ secrets.AURORARELEASES }}
+          path: source
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Compile native Windows app
+        shell: pwsh
+        run: dotnet build source/apps/windows-native/Aurora.Windows/Aurora.Windows.csproj --configuration Release -p:Platform=x64
+
+      - name: Stage Windows build
+        shell: pwsh
+        run: |
+          $output = "source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0"
+          if (-not (Test-Path $output)) { throw "WinUI build output not found." }
+          New-Item -ItemType Directory -Force native-preview/windows | Out-Null
+          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-native-preview-win-x64.zip" -Force
+          if (-not (Test-Path "native-preview/windows/Aurora-native-preview-win-x64.zip")) { throw "Windows artifact staging failed." }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aurora-native-Windows-x64
+          path: native-preview/windows/Aurora-native-preview-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
