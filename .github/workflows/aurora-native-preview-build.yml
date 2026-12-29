@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/aurora-native-preview-build.yml"
+      - "README.md"
   workflow_dispatch:
 
 permissions:
@@ -86,9 +87,9 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$APK"
           BADGING="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")"
           echo "$BADGING" | grep -F "package: name='aurora.imposedentertainment'"
-          echo "$BADGING" | grep -F "versionName='0.2.4'"
+          echo "$BADGING" | grep -F "versionName='0.2.5'"
           mkdir -p native-preview/android
-          cp "$APK" native-preview/android/Aurora-0.2.4-android-arm64.apk
+          cp "$APK" native-preview/android/Aurora-0.2.5-android-arm64.apk
 
       - name: Remove Android signing material
         if: always()
@@ -96,8 +97,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-0.2.4-Android-arm64
-          path: native-preview/android/Aurora-0.2.4-android-arm64.apk
+          name: Aurora-0.2.5-Android-arm64
+          path: native-preview/android/Aurora-0.2.5-android-arm64.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -157,18 +158,18 @@ jobs:
           $output = Join-Path $PWD "source\apps\windows-native\Aurora.Windows\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
           if (-not (Test-Path "$output/Aurora.Windows.exe")) { throw "Windows executable not found." }
           New-Item -ItemType Directory -Force native-preview/windows | Out-Null
-          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.4-windows-x64.zip" -Force
+          Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.5-windows-x64.zip" -Force
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found." }
           $outDir = Join-Path $PWD "native-preview\windows"
-          & $iscc "/DAppVersion=0.2.4" "/DSourceDir=$output" "/DOutputDir=$outDir" "source/installer/Aurora.iss"
+          & $iscc "/DAppVersion=0.2.5" "/DSourceDir=$output" "/DOutputDir=$outDir" "source/installer/Aurora.iss"
           if ($LASTEXITCODE -ne 0) { throw "Windows installer compilation failed." }
-          if (-not (Test-Path "native-preview/windows/Aurora-0.2.4-windows-x64.zip")) { throw "Windows ZIP staging failed." }
-          if (-not (Test-Path "native-preview/windows/Aurora-0.2.4-windows-x64-setup.exe")) { throw "Windows setup wizard staging failed." }
+          if (-not (Test-Path "native-preview/windows/Aurora-0.2.5-windows-x64.zip")) { throw "Windows ZIP staging failed." }
+          if (-not (Test-Path "native-preview/windows/Aurora-0.2.5-windows-x64-setup.exe")) { throw "Windows setup wizard staging failed." }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-0.2.4-Windows-x64
+          name: Aurora-0.2.5-Windows-x64
           path: native-preview/windows/*
           if-no-files-found: error
           retention-days: 30
