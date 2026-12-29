@@ -160,6 +160,9 @@ jobs:
       - name: Install Android app dependencies
         working-directory: source/apps/android
         run: npm install --no-audit --no-fund
+      - name: Generate Android icons
+        working-directory: source/apps/android
+        run: npx tauri icon src-tauri/icons/aurora.svg --output src-tauri/icons
       - name: Validate Android version
         id: meta
         working-directory: source/apps/android
