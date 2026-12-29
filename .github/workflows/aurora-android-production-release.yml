@@ -309,6 +309,7 @@ jobs:
           APK="$(find release-assets -maxdepth 1 -type f -name '*.apk' | head -n1)"
           test -s "$WINDOWS_ARCHIVE" && test -s "$WINDOWS_INSTALLER" && test -s "$WINDOWS_SIG" && test -s "$APK"
           WINDOWS_VERSION="$(cat release-assets/version.txt)"
+          WINDOWS_VERSION="$(cat release-assets/version.txt)"
           VERSION="$(basename "$APK" | sed -E 's/^Aurora-([0-9]+\.[0-9]+\.[0-9]+)-android-arm64\.apk$/\1/')"
           test -n "$VERSION"
           if [[ "$WINDOWS_VERSION" != "$VERSION" ]]; then
