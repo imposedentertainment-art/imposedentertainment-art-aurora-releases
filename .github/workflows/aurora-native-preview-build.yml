@@ -157,9 +157,9 @@ jobs:
           if (-not (Test-Path "$output/Aurora.Windows.exe")) { throw "Windows executable not found." }
           New-Item -ItemType Directory -Force native-preview/windows | Out-Null
           Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.4-windows-x64.zip" -Force
-          $iscc = "$env:ProgramFiles(x86)\\Inno Setup 6\\ISCC.exe"
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { throw "Inno Setup compiler not found." }
-          & $iscc "/DAppVersion=0.2.4" "/DSourceDir=$output" "/DOutputDir=$PWD\\native-preview\\windows" "source/installer/Aurora.iss"
+          & $iscc "/DAppVersion=0.2.4" "/DSourceDir=$output" "/DOutputDir=$(Join-Path $PWD "native-preview\\windows")" "source/installer/Aurora.iss"
           if ($LASTEXITCODE -ne 0) { throw "Windows installer compilation failed." }
           if (-not (Test-Path "native-preview/windows/Aurora-0.2.4-windows-x64.zip")) { throw "Windows ZIP staging failed." }
           if (-not (Test-Path "native-preview/windows/Aurora-0.2.4-windows-x64-setup.exe")) { throw "Windows setup wizard staging failed." }
