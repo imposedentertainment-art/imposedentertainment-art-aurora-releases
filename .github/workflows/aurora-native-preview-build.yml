@@ -1,5 +1,5 @@
 name: Aurora native preview build
-# Builds the native clients from the dedicated source branches. Includes native Android release signing and final WinUI compile cleanup.
+# Builds Aurora 0.2.2 native clients, verifies Android signing, and stages update-capable Windows and Android packages.
 
 on:
   push:
