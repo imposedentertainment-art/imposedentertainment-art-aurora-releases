@@ -1,0 +1,172 @@
+name: Aurora Android production release
+on:
+  push:
+    branches: [main]
+    paths: [".github/workflows/aurora-android-production-release.yml"]
+  workflow_dispatch:
+    inputs:
+      android_ref:
+        description: Private Aurora Android source ref
+        required: true
+        default: feat/aurora-ai-settings-android
+        type: string
+      release_notes:
+        description: Public release notes
+        required: true
+        default: Aurora Android production release
+        type: string
+permissions:
+  contents: write
+concurrency:
+  group: aurora-android-production-release
+  cancel-in-progress: false
+jobs:
+  build-and-publish:
+    name: Build, sign and publish Android production release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: imposedentertainment-art/aurora
+          ref: ${{ inputs.android_ref || 'feat/aurora-ai-settings-android' }}
+          token: ${{ secrets.AURORA_SOURCE_TOKEN }}
+          path: source
+      - name: Validate required secrets
+        env:
+          SOURCE_TOKEN: ${{ secrets.AURORA_SOURCE_TOKEN }}
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for n in SOURCE_TOKEN ANDROID_KEY_BASE64 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "$(printenv "$n" || true)" ]; then
+              echo "::error::Missing required Actions secret: $n"
+              exit 1
+            fi
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - name: Install Android app dependencies
+        working-directory: source/apps/android
+        run: npm install --no-audit --no-fund
+      - name: Validate release version
+        id: meta
+        working-directory: source/apps/android
+        run: |
+          node -e "const p=require('./package.json'),t=require('./src-tauri/tauri.conf.json');if(!p.version||p.version!==t.version)process.exit(1);require('fs').appendFileSync(process.env.GITHUB_OUTPUT,'version='+p.version+'\n')"
+      - name: Build Android frontend
+        working-directory: source/apps/android
+        run: npm run build
+      - name: Initialise Android native project
+        working-directory: source/apps/android
+        run: npx tauri android init --ci
+      - name: Configure Android release signing
+        working-directory: source/apps/android
+        env:
+          ANDROID_KEY_BASE64: ${{ secrets.ANDROID_KEY_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          GEN="$GITHUB_WORKSPACE/source/apps/android/src-tauri/gen/android"
+          APP="$GEN/app"
+          KEY="$RUNNER_TEMP/aurora-release.jks"
+          test -f "$APP/build.gradle.kts"
+          printf '%s' "$ANDROID_KEY_BASE64" | base64 --decode > "$KEY"
+          test -s "$KEY"
+          chmod 600 "$KEY"
+          printf 'keyAlias=%s\npassword=%s\nstoreFile=%s\n' "$ANDROID_KEY_ALIAS" "$ANDROID_KEY_PASSWORD" "$KEY" > "$GEN/keystore.properties"
+          chmod 600 "$GEN/keystore.properties"
+          python3 - "$APP/build.gradle.kts" <<'PY'
+          import pathlib,re,sys
+          p=pathlib.Path(sys.argv[1]); s=p.read_text()
+          if 'signingConfigs' not in s:
+              m=re.search(r'(?m)^(\s*)buildTypes\s*\{',s)
+              if not m: raise SystemExit('Could not find generated Android buildTypes block')
+              block='''
+          signingConfigs {
+              create("auroraRelease") {
+                  val propsFile = rootProject.file("keystore.properties")
+                  val props = java.util.Properties()
+                  propsFile.inputStream().use { props.load(it) }
+                  keyAlias = props.getProperty("keyAlias")
+                  keyPassword = props.getProperty("password")
+                  storeFile = file(props.getProperty("storeFile"))
+                  storePassword = props.getProperty("password")
+              }
+          }
+
+          '''
+              s=s[:m.start()]+block+s[m.start():]
+          b=re.search(r'(?s)buildTypes\s*\{',s)
+          if not b: raise SystemExit('buildTypes block missing')
+          r=re.search(r'(?m)^(\s*)(?:getByName\("release"\)|release)\s*\{',s[b.end():])
+          if not r: raise SystemExit('Could not locate release build type')
+          pos=b.end()+r.start(); brace=s.find('{',pos); depth=0; end=None
+          for i in range(brace,len(s)):
+              if s[i]=='{': depth+=1
+              elif s[i]=='}':
+                  depth-=1
+                  if depth==0: end=i; break
+          if end is None: raise SystemExit('Malformed release build type')
+          if 'signingConfig' not in s[brace:end]:
+              s=s[:brace+1]+'\n            signingConfig = signingConfigs.getByName("auroraRelease")'+s[brace+1:]
+          p.write_text(s)
+          PY
+          grep -q 'signingConfig = signingConfigs.getByName("auroraRelease")' "$APP/build.gradle.kts"
+      - name: Build signed production APK
+        working-directory: source/apps/android
+        run: npx tauri android build --apk --target aarch64
+      - name: Build signed production AAB
+        working-directory: source/apps/android
+        run: npx tauri android build --aab --target aarch64
+      - name: Verify signatures and stage release files
+        working-directory: source/apps/android
+        run: |
+          set -euo pipefail
+          OUT="src-tauri/gen/android/app/build/outputs"
+          APK="$(find "$OUT/apk" -type f -name '*.apk' ! -name '*-unsigned.apk' | head -n1)"
+          AAB="$(find "$OUT/bundle" -type f -name '*.aab' | head -n1)"
+          test -n "$APK" && test -s "$APK"
+          test -n "$AAB" && test -s "$AAB"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)"
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          jarsigner -verify -strict "$AAB"
+          V="$(node -p "require('./package.json').version")"
+          mkdir -p "$GITHUB_WORKSPACE/android-assets"
+          cp "$APK" "$GITHUB_WORKSPACE/android-assets/Aurora-Android-v${V}-arm64.apk"
+          cp "$AAB" "$GITHUB_WORKSPACE/android-assets/Aurora-Android-v${V}-arm64.aab"
+          cd "$GITHUB_WORKSPACE/android-assets"
+          sha256sum * > SHA256SUMS.txt
+      - name: Publish Android production release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ inputs.release_notes || 'Aurora Android production release' }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          TAG="v$VERSION"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" android-assets/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "Aurora $VERSION" --notes "$RELEASE_NOTES"
+          else
+            gh release create "$TAG" android-assets/* --repo "$GITHUB_REPOSITORY" --title "Aurora $VERSION" --notes "$RELEASE_NOTES"
+          fi
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets --jq '{isDraft: .isDraft, assets: [.assets[].name]}'
