@@ -9,6 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  # Rebuild after the native login and installer fixes.
   contents: read
 
 concurrency:
