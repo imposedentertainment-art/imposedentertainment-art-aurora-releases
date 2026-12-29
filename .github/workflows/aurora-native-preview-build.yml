@@ -75,7 +75,7 @@ jobs:
 
       - name: Compile signed native Android app
         working-directory: source/apps/android-native
-        run: gradle --no-daemon :app:assembleRelease
+        run: gradle --no-daemon :app:testReleaseUnitTest :app:assembleRelease
 
       - name: Verify package and signature, then stage APK
         run: |
