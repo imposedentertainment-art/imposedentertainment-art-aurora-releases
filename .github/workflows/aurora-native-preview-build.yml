@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  # Rebuild after the native login and installer fixes.
+  # Rebuild after the native login and installer fixes, including Turnstile on both platforms.
   contents: read
 
 concurrency:
