@@ -1,5 +1,5 @@
 name: Aurora native preview build
-# Builds the native clients from the dedicated source branches. Windows XAML validation fixes included.
+# Builds the native clients from the dedicated source branches. Includes Windows XAML and Android release-lint build fixes.
 
 on:
   push:
