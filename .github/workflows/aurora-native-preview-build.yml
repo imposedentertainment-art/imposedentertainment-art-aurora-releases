@@ -1,4 +1,5 @@
 name: Aurora native preview build
+# Rebuild against the latest native Android and Windows source branches.
 
 on:
   push:
