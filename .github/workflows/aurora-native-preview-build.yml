@@ -154,7 +154,7 @@ jobs:
       - name: Stage Windows ZIP and guided installer
         shell: pwsh
         run: |
-          $output = "source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64/publish"
+          $output = Join-Path $PWD "source\apps\windows-native\Aurora.Windows\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
           if (-not (Test-Path "$output/Aurora.Windows.exe")) { throw "Windows executable not found." }
           New-Item -ItemType Directory -Force native-preview/windows | Out-Null
           Compress-Archive -Path "$output/*" -DestinationPath "native-preview/windows/Aurora-0.2.4-windows-x64.zip" -Force
