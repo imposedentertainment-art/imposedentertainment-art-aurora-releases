@@ -57,7 +57,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Aurora-native-Android-preview
+          name: Aurora-native-Android-release
           path: native-preview/android/Aurora-native-preview-debug.apk
           if-no-files-found: error
           retention-days: 14
