@@ -1,5 +1,5 @@
 name: Aurora native preview build
-# Builds Aurora 0.2.4 native clients, verifies Android signing, and stages the Android APK plus Windows ZIP and guided setup installer.
+# Builds native preview clients, verifies Android signing, and stages the Android APK plus Windows ZIP and guided setup installer.
 
 on:
   push:
