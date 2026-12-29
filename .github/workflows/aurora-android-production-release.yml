@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
     paths:
-      - ".github/workflows/aurora-public-production-release.yml"
+      - ".github/workflows/aurora-android-production-release.yml"
   workflow_dispatch:
     inputs:
       windows_ref:
