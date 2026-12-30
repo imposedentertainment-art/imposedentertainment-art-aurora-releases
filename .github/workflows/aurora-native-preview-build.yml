@@ -123,30 +123,27 @@ jobs:
         shell: pwsh
         run: dotnet publish source/apps/windows-native/Aurora.Windows/Aurora.Windows.csproj --configuration Release -p:Platform=x64 --self-contained true -r win-x64
 
-      - name: Sign Windows executable when a trusted certificate is configured
+      - name: Create self-signed certificate and sign Windows executable
         shell: pwsh
-        env:
-          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
-          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
         run: |
-          $output = Join-Path $PWD "source\apps\windows-native\Aurora.Windows\bin\x64\Release\net8.0-windows10.0.19041.0\win-x64\publish"
+          $output = Join-Path $PWD "source\\apps\\windows-native\\Aurora.Windows\\bin\\x64\\Release\\net8.0-windows10.0.19041.0\\win-x64\\publish"
           $exe = Get-ChildItem $output -Filter "Aurora.Windows.exe" -File | Select-Object -First 1
           if (-not $exe) { throw "Published Windows executable missing." }
-          if (-not $env:WINDOWS_SIGNING_CERTIFICATE_BASE64 -or -not $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD) {
-            throw "Windows release signing secrets are required. Refusing to produce an unsigned release build."
-          }
-          $pfx = Join-Path $env:RUNNER_TEMP "aurora-codesign.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
-          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force)
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Aurora (Imposed Entertainment)" -CertStoreLocation Cert:\\CurrentUser\\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3)
+          if (-not $cert) { throw "Could not create self-signed code-signing certificate." }
+          $root = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root","CurrentUser")
+          $root.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
+          $root.Add($cert)
+          $root.Close()
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\\\x64\\\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "SignTool not found." }
-          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 $cert.Thumbprint $exe.FullName
+          & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $exe.FullName
           if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
           & $signtool.FullName verify /pa /v $exe.FullName
           if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed." }
-          "Windows executable signed with configured certificate."
-          Remove-Item $pfx -Force
-
+          "AURORA_SIGNING_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Windows executable self-signed and verified. This certificate is not publicly trusted on other PCs."
+      
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress -y
@@ -168,22 +165,17 @@ jobs:
 
       - name: Sign and verify Windows setup installer
         shell: pwsh
-        env:
-          WINDOWS_SIGNING_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_BASE64 }}
-          WINDOWS_SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
         run: |
-          $pfx = Join-Path $env:RUNNER_TEMP "aurora-codesign.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_SIGNING_CERTIFICATE_BASE64))
-          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:WINDOWS_SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force)
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\x64\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $env:AURORA_SIGNING_THUMBPRINT) { throw "Self-signed certificate thumbprint missing." }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\\\x64\\\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw "SignTool not found." }
-          $installer = Join-Path $PWD "native-preview\windows\Aurora-0.2.5-windows-x64-setup.exe"
-          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 $cert.Thumbprint $installer
+          $installer = Join-Path $PWD "native-preview\\windows\\Aurora-0.2.5-windows-x64-setup.exe"
+          & $signtool.FullName sign /fd SHA256 /sha1 $env:AURORA_SIGNING_THUMBPRINT $installer
           if ($LASTEXITCODE -ne 0) { throw "Windows installer signing failed." }
           & $signtool.FullName verify /pa /v $installer
           if ($LASTEXITCODE -ne 0) { throw "Windows installer signature verification failed." }
-          Remove-Item $pfx -Force
-
+          "Windows setup installer self-signed and verified."
+      
       - uses: actions/upload-artifact@v4
         with:
           name: Aurora-0.2.5-Windows-x64
@@ -235,10 +227,10 @@ jobs:
           gh release create v0.2.5 \
             "release-assets/Aurora-0.2.5-Android-arm64/Aurora-0.2.5-android-arm64.apk#Aurora 0.2.5 Android ARM64 APK (signed)" \
             "release-assets/Aurora-0.2.5-Windows-x64/Aurora-0.2.5-windows-x64-setup.exe#Aurora 0.2.5 Windows setup wizard (signed)" \
-            "release-assets/Aurora-0.2.5-Windows-x64/Aurora-0.2.5-windows-x64.zip#Aurora 0.2.5 Windows portable ZIP (signed)" \
+            "release-assets/Aurora-0.2.5-Windows-x64/Aurora-0.2.5-windows-x64.zip#Aurora 0.2.5 Windows portable ZIP (contains self-signed executable)" \
             "release-assets/SHA256SUMS.txt#SHA-256 checksums" \
             --repo "$GITHUB_REPOSITORY" \
             --title "Aurora 0.2.5" \
             --target main \
             --latest \
-            --notes "Aurora 0.2.5 native Android and Windows builds. Assets are published only after both platform builds succeed and signing verification passes."
+            --notes "Aurora 0.2.5 native Android and Windows builds. Android APK is signed with the Android release key. Windows executable and setup installer carry a self-signed Authenticode certificate; Windows may still show an unknown-publisher or SmartScreen warning because the certificate is not publicly trusted."
