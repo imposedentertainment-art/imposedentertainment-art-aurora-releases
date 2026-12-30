@@ -126,24 +126,25 @@ jobs:
       - name: Create self-signed certificate and sign Windows executable
         shell: pwsh
         run: |
-          $output = Join-Path $PWD "source\\apps\\windows-native\\Aurora.Windows\\bin\\x64\\Release\\net8.0-windows10.0.19041.0\\win-x64\\publish"
-          $exe = Get-ChildItem $output -Filter "Aurora.Windows.exe" -File | Select-Object -First 1
-          if (-not $exe) { throw "Published Windows executable missing." }
-          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=Aurora (Imposed Entertainment)" -CertStoreLocation Cert:\\CurrentUser\\My -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3)
-          if (-not $cert) { throw "Could not create self-signed code-signing certificate." }
-          $root = New-Object System.Security.Cryptography.X509Certificates.X509Store("Root","CurrentUser")
+          $output = Join-Path $PWD 'source/apps/windows-native/Aurora.Windows/bin/x64/Release/net8.0-windows10.0.19041.0/win-x64/publish'
+          $exe = Get-ChildItem $output -Filter 'Aurora.Windows.exe' -File | Select-Object -First 1
+          if (-not $exe) { throw 'Published Windows executable missing.' }
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=Aurora (Imposed Entertainment)' -CertStoreLocation 'Cert:\CurrentUser\My' -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(3)
+          if (-not $cert) { throw 'Could not create self-signed code-signing certificate.' }
+          $root = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root','CurrentUser')
           $root.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
           $root.Add($cert)
           $root.Close()
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\\\x64\\\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) { throw "SignTool not found." }
+          $sdkBin = Join-Path \${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $signtool = Get-ChildItem $sdkBin -Filter signtool.exe -Recurse | Where-Object { (Split-Path $_.DirectoryName -Leaf) -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'SignTool not found.' }
           & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $exe.FullName
-          if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed." }
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticode signing failed.' }
           & $signtool.FullName verify /pa /v $exe.FullName
-          if ($LASTEXITCODE -ne 0) { throw "Authenticode signature verification failed." }
+          if ($LASTEXITCODE -ne 0) { throw 'Authenticode signature verification failed.' }
           "AURORA_SIGNING_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "Windows executable self-signed and verified. This certificate is not publicly trusted on other PCs."
-      
+          'Windows executable self-signed and verified. This certificate is not publicly trusted on other PCs.'
+
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress -y
@@ -166,16 +167,17 @@ jobs:
       - name: Sign and verify Windows setup installer
         shell: pwsh
         run: |
-          if (-not $env:AURORA_SIGNING_THUMBPRINT) { throw "Self-signed certificate thumbprint missing." }
-          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\\Windows Kits\\10\\bin" -Filter signtool.exe -Recurse | Where-Object { $_.FullName -match "\\\\x64\\\\signtool.exe$" } | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) { throw "SignTool not found." }
-          $installer = Join-Path $PWD "native-preview\\windows\\Aurora-0.2.5-windows-x64-setup.exe"
+          if (-not $env:AURORA_SIGNING_THUMBPRINT) { throw 'Self-signed certificate thumbprint missing.' }
+          $sdkBin = Join-Path \${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $signtool = Get-ChildItem $sdkBin -Filter signtool.exe -Recurse | Where-Object { (Split-Path $_.DirectoryName -Leaf) -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw 'SignTool not found.' }
+          $installer = Join-Path $PWD 'native-preview/windows/Aurora-0.2.5-windows-x64-setup.exe'
           & $signtool.FullName sign /fd SHA256 /sha1 $env:AURORA_SIGNING_THUMBPRINT $installer
-          if ($LASTEXITCODE -ne 0) { throw "Windows installer signing failed." }
+          if ($LASTEXITCODE -ne 0) { throw 'Windows installer signing failed.' }
           & $signtool.FullName verify /pa /v $installer
-          if ($LASTEXITCODE -ne 0) { throw "Windows installer signature verification failed." }
-          "Windows setup installer self-signed and verified."
-      
+          if ($LASTEXITCODE -ne 0) { throw 'Windows installer signature verification failed.' }
+          'Windows setup installer self-signed and verified.'
+
       - uses: actions/upload-artifact@v4
         with:
           name: Aurora-0.2.5-Windows-x64
