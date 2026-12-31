@@ -78,3 +78,5 @@ jobs:
 # Validation after removing the unsupported Android XML attribute.
 
 # Revalidate the corrected assistant metadata.
+
+# Revalidate compact responsive layout and cancellable Air recognition changes.
