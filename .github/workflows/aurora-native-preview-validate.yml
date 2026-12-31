@@ -88,3 +88,5 @@ jobs:
 # Validate screenshot-crop paint and assist-context lifecycle fixes.
 
 # Validate desktop welcome state and conversation-reset wiring.
+
+# Revalidate desktop welcome, new conversation, and sign-out reset wiring.
