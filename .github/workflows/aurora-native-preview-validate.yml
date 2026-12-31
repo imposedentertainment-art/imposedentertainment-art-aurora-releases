@@ -84,3 +84,5 @@ jobs:
 # Validate latest opt-in screen context, compact layout, and attachment handling.
 
 # Revalidate the final attachment, responsive layout, and Turnstile error-handling patches.
+
+# Validate screenshot-crop paint and assist-context lifecycle fixes.
