@@ -82,3 +82,5 @@ jobs:
 # Revalidate compact responsive layout and cancellable Air recognition changes.
 
 # Validate latest opt-in screen context, compact layout, and attachment handling.
+
+# Revalidate the final attachment, responsive layout, and Turnstile error-handling patches.
