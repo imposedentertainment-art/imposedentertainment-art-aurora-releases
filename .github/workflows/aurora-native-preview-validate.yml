@@ -1,0 +1,72 @@
+name: Aurora native branch validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/aurora-native-preview-validate.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aurora-native-branch-validation
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Compile Android system assistant
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - name: Check out Android implementation branch
+        uses: actions/checkout@v4
+        with:
+          repository: imposedentertainment-art/aurora
+          ref: android/system-assistant
+          token: ${{ secrets.AURORARELEASES }}
+          path: source
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - name: Install Android SDK
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+      - name: Run Android unit tests and compile debug APK
+        working-directory: source/apps/android-native
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aurora-android-system-assistant-debug
+          path: source/apps/android-native/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Compile Windows Stitch desktop
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out Windows implementation branch
+        uses: actions/checkout@v4
+        with:
+          repository: imposedentertainment-art/aurora
+          ref: desktop/stitch-experience
+          token: ${{ secrets.AURORARELEASES }}
+          path: source
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build WinUI 3 desktop application
+        run: dotnet build source/apps/windows-native/Aurora.Windows/Aurora.Windows.csproj --configuration Release -p:Platform=x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aurora-windows-stitch-build
+          path: source/apps/windows-native/Aurora.Windows/bin/x64/Release/
+          if-no-files-found: error
+          retention-days: 14
