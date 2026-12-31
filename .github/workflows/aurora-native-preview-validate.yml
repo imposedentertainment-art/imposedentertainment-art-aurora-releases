@@ -74,3 +74,5 @@ jobs:
 # Validation refresh: latest Android and Windows assistant implementation commits.
 
 # Re-run validation after Android assistant resource fix.
+
+# Validation after removing the unsupported Android XML attribute.
