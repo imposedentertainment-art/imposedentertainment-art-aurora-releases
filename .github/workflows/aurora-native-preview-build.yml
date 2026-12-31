@@ -27,7 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: imposedentertainment-art/aurora
-          ref: native/android-compose
+          ref: android/system-assistant
           token: ${{ secrets.AURORARELEASES }}
           path: source
 
@@ -111,7 +111,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: imposedentertainment-art/aurora
-          ref: native/windows-winui3
+          ref: desktop/stitch-experience
           token: ${{ secrets.AURORARELEASES }}
           path: source
 
@@ -135,7 +135,7 @@ jobs:
           $root.Open([System.Security.Cryptography.X509Certificates.OpenFlags]::ReadWrite)
           $root.Add($cert)
           $root.Close()
-          $sdkBin = Join-Path \${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $signtool = Get-ChildItem $sdkBin -Filter signtool.exe -Recurse | Where-Object { (Split-Path $_.DirectoryName -Leaf) -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw 'SignTool not found.' }
           & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $exe.FullName
@@ -168,7 +168,7 @@ jobs:
         shell: pwsh
         run: |
           if (-not $env:AURORA_SIGNING_THUMBPRINT) { throw 'Self-signed certificate thumbprint missing.' }
-          $sdkBin = Join-Path \${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $sdkBin = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $signtool = Get-ChildItem $sdkBin -Filter signtool.exe -Recurse | Where-Object { (Split-Path $_.DirectoryName -Leaf) -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $signtool) { throw 'SignTool not found.' }
           $installer = Join-Path $PWD 'native-preview/windows/Aurora-0.2.5-windows-x64-setup.exe'
