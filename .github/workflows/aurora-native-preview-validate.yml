@@ -70,3 +70,5 @@ jobs:
           path: source/apps/windows-native/Aurora.Windows/bin/x64/Release/
           if-no-files-found: error
           retention-days: 14
+
+# Validation refresh: latest Android and Windows assistant implementation commits.
