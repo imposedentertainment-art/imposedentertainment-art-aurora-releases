@@ -80,3 +80,5 @@ jobs:
 # Revalidate the corrected assistant metadata.
 
 # Revalidate compact responsive layout and cancellable Air recognition changes.
+
+# Validate latest opt-in screen context, compact layout, and attachment handling.
