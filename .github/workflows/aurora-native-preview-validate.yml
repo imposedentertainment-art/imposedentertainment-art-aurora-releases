@@ -86,3 +86,5 @@ jobs:
 # Revalidate the final attachment, responsive layout, and Turnstile error-handling patches.
 
 # Validate screenshot-crop paint and assist-context lifecycle fixes.
+
+# Validate desktop welcome state and conversation-reset wiring.
