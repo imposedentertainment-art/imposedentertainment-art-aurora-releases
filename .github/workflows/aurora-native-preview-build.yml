@@ -88,6 +88,14 @@ jobs:
           BADGING="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$APK")"
           echo "$BADGING" | grep -F "package: name='aurora.imposedentertainment'"
           echo "$BADGING" | grep -F "versionName='0.2.5'"
+          MANIFEST="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml)"
+          printf '%s\n' "$MANIFEST" | grep -F 'art.imposedentertainment.aurora.AuroraVoiceInteractionService'
+          printf '%s\n' "$MANIFEST" | grep -F 'art.imposedentertainment.aurora.AuroraVoiceInteractionSessionService'
+          printf '%s\n' "$MANIFEST" | grep -F 'android.service.voice.VoiceInteractionService'
+          printf '%s\n' "$MANIFEST" | grep -F 'android.voice_interaction'
+          XML="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump xmltree "$APK" res/xml/aurora_voice_interaction_service.xml)"
+          printf '%s\n' "$XML" | grep -F 'AuroraVoiceInteractionSessionService'
+          printf '%s\n' "$XML" | grep -F 'supportsAssist'
           mkdir -p native-preview/android
           cp "$APK" native-preview/android/Aurora-0.2.5-android-arm64.apk
 
